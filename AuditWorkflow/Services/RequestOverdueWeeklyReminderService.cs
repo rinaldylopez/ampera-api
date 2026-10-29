@@ -44,6 +44,9 @@ public class RequestOverdueWeeklyReminderService(
             .Where(r => r.ClosedAt == null)
             .Where(r => r.Status != OverdueWeeklyReminderPolicy.DraftStatus)
             .Where(r => r.DueDate != null)
+            // Si el cliente ya subió documentos (no rechazados), la solicitud está atendida
+            // aunque no la haya enviado: no entra en el digest de vencidos.
+            .Where(r => !r.Attachments.Any(a => a.FileStatus != AttachmentStatus.Rejected))
             .ToListAsync(cancellationToken);
 
         var overdue = candidates
