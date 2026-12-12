@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using AuditWorkflow.Models.Core;
 
 namespace AuditWorkflow.Helpers;
@@ -26,6 +27,18 @@ public static class OverdueWeeklyReminderPolicy
         var dueDay = DateOnly.FromDateTime(due.Date);
         return dueDay < today;
     }
+
+    /// <summary>
+    /// Traducible por EF. True si la solicitud sigue esperando que el cliente aporte información.
+    /// No se recuerda (correo de vencimiento ni digest de vencidas) cuando:
+    /// - el cliente ya la envió a la firma (PortalHandoffStatus = WithFirm), o
+    /// - tiene al menos un adjunto vigente (no borrado y no rechazado), o
+    /// - un usuario del cliente ya respondió con un comentario.
+    /// </summary>
+    public static readonly Expression<Func<Request, bool>> IsAwaitingClientInput = r =>
+        r.PortalHandoffStatus != (int)RequestPortalHandoff.WithFirm
+        && !r.Attachments.Any(a => !a.IsDeleted && a.FileStatus != AttachmentStatus.Rejected)
+        && !r.Comments.Any(c => c.User.UserType == TenantQueries.UserTypeClient);
 
     /// <summary>Días de atraso (0 si no está vencida).</summary>
     public static int DaysOverdue(Request request, DateOnly today)
