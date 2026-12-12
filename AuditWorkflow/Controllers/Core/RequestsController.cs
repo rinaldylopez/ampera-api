@@ -167,6 +167,7 @@ public class RequestsController(
 
         var rows = await q.OrderByDescending(r => r.RequestNumber).ThenByDescending(r => r.RequestId).Select(r => new
         {
+            r.RequestId,
             r.RequestNumber,
             r.Title,
             r.TitleEn,
@@ -175,8 +176,25 @@ public class RequestsController(
             r.Status,
             r.Priority,
             r.DueDate,
-            r.CreatedAt
+            r.CreatedAt,
+            r.PublishedToClientAtUtc,
+            r.ResponseReceivedAt,
+            r.ClosedAt
         }).ToListAsync();
+
+        // Misma fecha de envío que muestra el listado (último evento de publicación al cliente).
+        var exportIds = rows.Select(r => r.RequestId).ToList();
+        var publishTypes = new[]
+        {
+            RequestPublishApprovalEventTypes.ApprovedAndPublished,
+            RequestPublishApprovalEventTypes.PublishedDirect
+        };
+        var sentByRequest = (await _context.RequestPublishApprovalEvents.AsNoTracking()
+                .Where(e => exportIds.Contains(e.RequestId) && publishTypes.Contains(e.EventType))
+                .GroupBy(e => e.RequestId)
+                .Select(g => new { RequestId = g.Key, At = g.Max(e => e.OccurredAtUtc) })
+                .ToListAsync())
+            .ToDictionary(x => x.RequestId, x => x.At);
 
         using var wb = new XLWorkbook();
         var ws = wb.Worksheets.Add("Solicitudes");
@@ -188,6 +206,9 @@ public class RequestsController(
         ws.Cell(1, 6).Value = "Prioridad";
         ws.Cell(1, 7).Value = "Vencimiento";
         ws.Cell(1, 8).Value = "Creado (UTC)";
+        ws.Cell(1, 9).Value = "Fecha de envío";
+        ws.Cell(1, 10).Value = "Recepción de respuesta";
+        ws.Cell(1, 11).Value = "Cerrada";
         ws.Row(1).Style.Font.Bold = true;
         ws.SheetView.FreezeRows(1);
 
@@ -217,6 +238,11 @@ public class RequestsController(
 
             ws.Cell(rowIx, 8).Value = x.CreatedAt;
             ws.Cell(rowIx, 8).Style.DateFormat.Format = "yyyy-mm-dd hh:mm";
+
+            var sentAt = sentByRequest.TryGetValue(x.RequestId, out var ev) ? ev : x.PublishedToClientAtUtc;
+            SetExportDate(ws.Cell(rowIx, 9), sentAt);
+            SetExportDate(ws.Cell(rowIx, 10), x.ResponseReceivedAt);
+            SetExportDate(ws.Cell(rowIx, 11), x.ClosedAt);
             rowIx++;
         }
 
@@ -240,6 +266,17 @@ public class RequestsController(
         wb.SaveAs(ms);
         var fileName = $"solicitudes-{fileSlug}-{ServerClock.Now:yyyyMMdd_HHmm}.xlsx";
         return File(ms.ToArray(), RequestExcelExportMime, fileName);
+    }
+
+    private static void SetExportDate(IXLCell cell, DateTime? value)
+    {
+        if (value is not DateTime d)
+        {
+            cell.Clear();
+            return;
+        }
+        cell.Value = new DateTime(d.Year, d.Month, d.Day);
+        cell.Style.DateFormat.Format = "yyyy-mm-dd";
     }
 
     [HttpGet("{id:int}")]
