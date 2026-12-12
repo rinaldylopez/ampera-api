@@ -30,8 +30,12 @@ public class RequestDueReminderService(
             .Include(r => r.Request)!.ThenInclude(req => req.Project)!.ThenInclude(p => p.Customer)
             .Where(r => r.IsActive)
             .Where(r => r.Request!.ClosedAt == null)
-            // Si el cliente ya subió documentos, la solicitud está atendida: no se recuerda que falta.
-            .Where(r => !r.Request!.Attachments.Any(a => a.FileStatus != AttachmentStatus.Rejected))
+            // Solo solicitudes que siguen esperando información del cliente
+            // (sin enviar a la firma, sin adjuntos vigentes y sin comentarios del cliente).
+            .Where(r => _context.Requests
+                .Where(OverdueWeeklyReminderPolicy.IsAwaitingClientInput)
+                .Select(x => x.RequestId)
+                .Contains(r.RequestId))
             .ToListAsync(cancellationToken);
 
         var evaluated = 0;
